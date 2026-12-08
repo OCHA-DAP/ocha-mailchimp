@@ -1,9 +1,18 @@
-import os
-from loguru import logger
-import requests
 import hashlib
+import os
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+
+import requests
 from dotenv import load_dotenv
+from loguru import logger
+
 load_dotenv('.env')
+
+# Mailchimp allows 10 simultaneous connections per API key
+MAX_CONNECTIONS = 8
+
 # Mailchimp API configuration
 api_key = os.getenv('MAILCHIMP_API_KEY')
 server_prefix = os.getenv('SERVER_PREFIX')  # Replace with your server prefix (e.g., us1, us2)
@@ -180,6 +189,68 @@ def add_tag_to_interest_subscribers(list_id, interest_id, tag_name):
     # Step 2: Add the tag to each subscriber
     for email in subscribers:
         add_tag_to_subscriber(email=email, tag_name=tag_name, list_id=list_id)
+
+
+def filter_members_with_all_interests(
+    members: list[dict], interest_ids: Iterable[str]
+) -> list[str]:
+    """Return emails of members with every given interest set to True.
+
+    Interests outside 'interest_ids' (e.g. country preferences) are ignored.
+
+    Args:
+        members: member dictionaries as returned by the Mailchimp API
+        interest_ids: interest identifiers a member must all have
+
+    Returns:
+        Email addresses of the members holding all the interests
+    """
+    required_ids = tuple(interest_ids)
+    return [
+        member["email_address"]
+        for member in members
+        if all(
+            member.get("interests", {}).get(interest_id, False)
+            for interest_id in required_ids
+        )
+    ]
+
+
+def add_tag_to_subscribers_with_all_interests(
+    list_id: str,
+    interest_ids: Iterable[str],
+    tag_name: str,
+    dry_run: bool = True,
+) -> list[str]:
+    """Tag every subscriber of 'list_id' holding all the given interests.
+
+    Only the tag is written, interests and merge fields are left untouched.
+
+    Args:
+        list_id: list identifier
+        interest_ids: interest identifiers a subscriber must all have
+        tag_name: tag to add
+        dry_run: if True, only report who would be tagged
+
+    Returns:
+        Email addresses of the matching subscribers
+    """
+    members = get_subscribers(list_id=list_id)
+    emails = filter_members_with_all_interests(members, interest_ids)
+    logger.info(
+        f"{len(emails)} of {len(members)} subscribers hold all interests."
+    )
+    if dry_run:
+        logger.info(f"Dry run: tag '{tag_name}' not added.")
+        return emails
+
+    with ThreadPoolExecutor(max_workers=MAX_CONNECTIONS) as executor:
+        for _ in executor.map(
+            partial(add_tag_to_subscriber, tag_name=tag_name, list_id=list_id),
+            emails,
+        ):
+            pass
+    return emails
 
 
 # Function to remove a tag from a subscriber

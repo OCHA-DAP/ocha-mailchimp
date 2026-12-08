@@ -27,6 +27,9 @@ classifiers = [
 ]
 
 dependencies = [
+    "requests~=2.32.3",
+    "loguru",
+    "python-dotenv",
 ]
 dynamic = ["version"]
 
