@@ -216,37 +216,51 @@ def filter_members_with_all_interests(
     ]
 
 
-def add_tag_to_subscribers_with_all_interests(
+def add_interest_to_subscribers_with_all_interests(
     list_id: str,
     interest_ids: Iterable[str],
-    tag_name: str,
+    new_interest_id: str,
     dry_run: bool = True,
 ) -> list[str]:
-    """Tag every subscriber of 'list_id' holding all the given interests.
+    """Add an interest to every subscriber holding all the given interests.
 
-    Only the tag is written, interests and merge fields are left untouched.
+    Subscribers already holding 'new_interest_id' are skipped. Only that
+    interest is written, the other interests (e.g. country preferences)
+    are left untouched.
 
     Args:
         list_id: list identifier
         interest_ids: interest identifiers a subscriber must all have
-        tag_name: tag to add
-        dry_run: if True, only report who would be tagged
+        new_interest_id: interest identifier to add
+        dry_run: if True, only report who would be updated
 
     Returns:
-        Email addresses of the matching subscribers
+        Email addresses of the subscribers to update
     """
     members = get_subscribers(list_id=list_id)
-    emails = filter_members_with_all_interests(members, interest_ids)
+    emails = filter_members_with_all_interests(
+        [
+            member
+            for member in members
+            if not member.get("interests", {}).get(new_interest_id, False)
+        ],
+        interest_ids,
+    )
     logger.info(
-        f"{len(emails)} of {len(members)} subscribers hold all interests."
+        f"{len(emails)} of {len(members)} subscribers hold all interests "
+        f"and lack interest '{new_interest_id}'."
     )
     if dry_run:
-        logger.info(f"Dry run: tag '{tag_name}' not added.")
+        logger.info(f"Dry run: interest '{new_interest_id}' not added.")
         return emails
 
     with ThreadPoolExecutor(max_workers=MAX_CONNECTIONS) as executor:
         for _ in executor.map(
-            partial(add_tag_to_subscriber, tag_name=tag_name, list_id=list_id),
+            partial(
+                add_subscriber_to_group,
+                new_group_id=new_interest_id,
+                list_id=list_id,
+            ),
             emails,
         ):
             pass
